@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LunaCycle</title>
+<style>
+  :root { --bg:#15121f; --card:#221d32; --ink:#f1edfb; --mute:#b3a9cc; --main:#b9a0ff; --soft:#342c4d; --line:#3d355a; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:520px; margin:auto; padding:16px; }
+  h1 { color:var(--main); margin:8px 0; }
+  h2 { font-size:1.05rem; margin:0 0 10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  label { display:block; font-size:.9rem; color:var(--mute); margin-bottom:10px; }
+  input,select { display:block; width:100%; padding:9px; margin-top:3px; border:1px solid var(--line); border-radius:8px; font:inherit; background:var(--bg); color:var(--ink); }
+  button { font:inherit; border:0; border-radius:8px; padding:10px 14px; background:var(--main); color:var(--bg); cursor:pointer; }
+  button.plain { background:var(--soft); color:var(--ink); }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .row > label { flex:1; }
+  .checks label { display:inline-flex; gap:5px; margin-right:14px; align-items:center; color:var(--ink); }
+  .checks input { width:auto; margin:0; }
+  .grid { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; text-align:center; margin-top:10px; }
+  .grid button { padding:8px 0; background:transparent; color:var(--ink); border:2px solid transparent; }
+  .grid button.period { background:var(--main); color:var(--bg); }
+  .grid button.next { border:2px dashed var(--main); }
+  .grid button.sel { border:2px solid var(--ink); }
+  .big { font-size:1.4rem; font-weight:700; color:var(--main); }
+  .mute { color:var(--mute); font-size:.85rem; }
+  #msg { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:8px 14px; border-radius:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LunaCycle</h1>
+
+  <form id="auth" class="card" hidden>
+    <h2 id="authTitle">Log in</h2>
+    <label id="nameBox" hidden>Name<input id="name" autocomplete="name"></label>
+    <label>Email<input id="email" type="email" required autocomplete="email"></label>
+    <label>Password<input id="password" type="password" required></label>
+    <div class="row">
+      <button id="authBtn">Log in</button>
+      <button type="button" class="plain" id="swap">Create an account</button>
+    </div>
+  </form>
+
+  <div id="app" hidden>
+    <div class="row" style="margin-bottom:10px">
+      <em id="hello" style="flex:1; color:var(--main)"></em><button class="plain" id="logout">Log out</button>
+    </div>
+
+    <section class="card">
+      <h2>Next period</h2>
+      <div class="big" id="nextDate"></div>
+      <div id="nextInfo"></div>
+      <div class="mute">An estimate from your past entries. Do not use it for contraception or diagnosis.</div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <button class="plain" id="prev" aria-label="Previous month">&lsaquo;</button>
+        <h2 id="month" style="margin:0"></h2>
+        <button class="plain" id="nextM" aria-label="Next month">&rsaquo;</button>
+      </div>
+      <div class="grid" id="cal"></div>
+      <div class="mute">Filled = period. Dashed = expected. Tap a day to edit it.</div>
+    </section>
+
+    <form id="day" class="card">
+      <h2>Daily log</h2>
+      <label>Date<input id="date" type="date" required></label>
+      <label>Mood<select id="mood"><option value="">Not set</option><option>Happy</option><option>Calm</option><option>Sad</option><option>Irritable</option><option>Anxious</option><option>Tired</option></select></label>
+      <div class="checks" id="symptoms"></div>
+      <label>Blood flow intensity<select id="flow"><option value="">No period</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
+      <button>Save day</button>
+    </form>
+
+    <form id="range" class="card">
+      <h2>Add a past period</h2>
+      <div class="row">
+        <label>First day<input id="start" type="date" required></label>
+        <label>Last day<input id="end" type="date" required></label>
+      </div>
+      <button>Add period</button>
+    </form>
+  </div>
+  <div id="msg" role="status" hidden></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const QUOTES = [
+  'Life is beautiful.',
+  'Today is a fresh start.',
+  'Good things take time, and yours are coming.',
+  'Smile, you are doing better than you think.',
+  'Every day holds something lovely.',
+  'Choose joy, even in small things.',
+  'The sun will rise, and so will you.',
+  'Little moments make a big life.',
+  'You bring light wherever you go.',
+  'Breathe. Things have a way of getting better.',
+  'Be happy for this moment.',
+  'There is so much to look forward to.',
+  'Your smile can brighten a whole day.',
+  'Bloom at your own pace.',
+  'Something wonderful could happen today.'
+];
+// A different quote on each visit, never the same one twice in a row.
+function pickQuote() {
+  let last = -1;
+  try { last = Number(localStorage.getItem('quote') ?? -1); } catch {}
+  let i = Math.floor(Math.random() * QUOTES.length);
+  if (i === last) i = (i + 1) % QUOTES.length;
+  try { localStorage.setItem('quote', i); } catch {}
+  return QUOTES[i];
+}
+const SYMPTOMS = ['Cramps','Headache','Bloating','Back pain','Acne','Fatigue'];
+const DAY = 86400000;
+// Dates are handled as YYYY-MM-DD text, so time zones cannot shift them.
+const num = s => Date.parse(s + 'T00:00:00Z') / DAY;
+const str = n => new Date(n * DAY).toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return str(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY); };
+const nice = s => new Date(s + 'T00:00:00Z').toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' });
+
+let logs = {}, view = today().slice(0, 7), signup = false, expected = new Set(), timer;
+
+function say(text) {
+  $('msg').textContent = text; $('msg').hidden = false;
+  clearTimeout(timer); timer = setTimeout(() => $('msg').hidden = true, 3000);
+}
+
+async function api(url, body) {
+  const res = await fetch(url, body && { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
+
+function show(user) {
+  $('auth').hidden = !!user; $('app').hidden = !user;
+  if (user) $('hello').textContent = pickQuote();
+}
+
+async function load() {
+  const data = await api('/api/logs');
+  logs = Object.fromEntries(data.logs.map(l => [l.date, l]));
+  predict(); calendar(); fill($('date').value || today());
+}
+
+function predict() {
+  const days = Object.keys(logs).filter(d => logs[d].flow_intensity && d <= today()).map(num).sort((a, b) => a - b);
+  const periods = [];
+  for (const d of days) {
+    const p = periods[periods.length - 1];
+    if (p && d - p.end <= 2) p.end = d; else periods.push({ start:d, end:d });
+  }
+  expected = new Set();
+  if (!periods.length) {
+    $('nextDate').textContent = 'No data yet';
+    $('nextInfo').textContent = 'Add your last period below to see an estimate.';
+    return;
+  }
+  const avg = a => Math.round(a.reduce((x, y) => x + y, 0) / a.length);
+  const gaps = periods.slice(1).map((p, i) => p.start - periods[i].start).filter(g => g >= 15 && g <= 60).slice(-6);
+  const cycle = gaps.length ? avg(gaps) : 28;
+  const length = periods.length > 1 ? avg(periods.slice(-6).map(p => p.end - p.start + 1)) : 5;
+  const last = periods[periods.length - 1].start, next = last + cycle, left = next - num(today());
+  for (let i = 0; i < length; i++) expected.add(str(next + i));
+  $('nextDate').textContent = nice(str(next));
+  $('nextInfo').textContent = (left > 0 ? `In ${left} day(s)` : left === 0 ? 'Expected today' : `${-left} day(s) past the estimate`)
+    + `. Cycle day ${num(today()) - last + 1}. ` + (gaps.length ? `Average cycle: ${cycle} days.` : 'Using a 28 day cycle until there is more data.');
+}
+
+function calendar() {
+  const first = num(view + '-01'), d = new Date(first * DAY);
+  const count = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  $('month').textContent = d.toLocaleDateString(undefined, { month:'long', year:'numeric', timeZone:'UTC' });
+  $('cal').replaceChildren();
+  for (const name of ['Su','Mo','Tu','We','Th','Fr','Sa']) $('cal').append(Object.assign(document.createElement('b'), { textContent:name }));
+  for (let i = 0; i < d.getUTCDay(); i++) $('cal').append(document.createElement('span'));
+  for (let i = 0; i < count; i++) {
+    const date = str(first + i);
+    const b = Object.assign(document.createElement('button'), { type:'button', textContent:i + 1 });
+    if (logs[date]?.flow_intensity) b.className = 'period';
+    else if (expected.has(date)) b.className = 'next';
+    if (date === $('date').value) b.classList.add('sel');
+    b.onclick = () => { fill(date); calendar(); $('day').scrollIntoView({ behavior:'smooth' }); };
+    $('cal').append(b);
+  }
+}
+
+function fill(date) {
+  const l = logs[date] || {};
+  $('date').value = date;
+  $('flow').value = l.flow_intensity || '';
+  $('mood').value = l.mood || '';
+  document.querySelectorAll('#symptoms input').forEach(c => c.checked = !!l.symptoms?.[c.value]);
+}
+
+for (const s of SYMPTOMS) {
+  const label = document.createElement('label');
+  label.append(Object.assign(document.createElement('input'), { type:'checkbox', value:s }), s);
+  $('symptoms').append(label);
+}
+
+const run = fn => async e => { e.preventDefault(); try { await fn(); } catch (err) { say(err.message); } };
+
+$('swap').onclick = () => {
+  signup = !signup;
+  $('nameBox').hidden = !signup; $('name').required = signup;
+  $('password').minLength = signup ? 8 : 0;
+  $('authTitle').textContent = $('authBtn').textContent = signup ? 'Sign up' : 'Log in';
+  $('swap').textContent = signup ? 'I have an account' : 'Create an account';
+};
+$('auth').onsubmit = run(async () => {
+  const { user } = await api(signup ? '/api/register' : '/api/login', { name:$('name').value, email:$('email').value, password:$('password').value });
+  $('auth').reset(); show(user); await load();
+});
+$('logout').onclick = run(async () => { await api('/api/logout', {}); location.reload(); });
+$('day').onsubmit = run(async () => {
+  const symptoms = Object.fromEntries([...document.querySelectorAll('#symptoms input:checked')].map(c => [c.value, true]));
+  await api('/api/logs', { date:$('date').value, flow_intensity:$('flow').value, mood:$('mood').value, symptoms });
+  await load(); say('Saved');
+});
+$('range').onsubmit = run(async () => {
+  const startDate = $('start').value, endDate = $('end').value;
+  if (endDate > today() || num(endDate) - num(startDate) > 14) throw new Error('Pick a past period of 15 days or less');
+  await api('/api/period-range', { startDate, endDate });
+  $('range').reset(); await load(); say('Period added');
+});
+$('date').onchange = () => { if ($('date').value) { fill($('date').value); view = $('date').value.slice(0, 7); calendar(); } };
+const move = n => { const d = new Date(view + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); view = d.toISOString().slice(0, 7); calendar(); };
+$('prev').onclick = () => move(-1);
+$('nextM').onclick = () => move(1);
+
+for (const id of ['date','start','end']) $(id).max = today();
+
+api('/api/me').then(({ user }) => { show(user); return load(); }).catch(() => show(null));
+</script>
+</body>
+</html>
